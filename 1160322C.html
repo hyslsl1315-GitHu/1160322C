@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>簡筆畫奇遇記 V6.2 </title>
+  <style>
+    :root { --dark: #2c3e50; --blue: #3498db; --red: #e74c3c; }
+    body { font-family: 'Segoe UI', sans-serif; background: #eef2f3; margin: 0; overflow: hidden; display: flex; flex-direction: column; align-items: center; }
+    #canvas-container { position: relative; width: 100vw; height: 82vh; background: #fff; touch-action: none; }
+    canvas { display: block; width: 100%; height: 100%; }
+    .controls { height: 18vh; width: 100%; display: flex; justify-content: center; align-items: center; gap: 20px; background: var(--dark); color: white; border-top: 5px solid #34495e; }
+    button { padding: 15px 35px; font-size: 1.1rem; border: none; border-radius: 50px; cursor: pointer; font-weight: bold; background: var(--blue); color: white; box-shadow: 0 4px #2980b9; }
+    button:active { transform: translateY(2px); box-shadow: 0 2px #2980b9; }
+    #clear { background: var(--red); box-shadow: 0 4px #c0392b; }
+    .hint { position: absolute; top: 15px; left: 15px; background: rgba(255,255,255,0.9); padding: 10px 15px; border-radius: 10px; border-left: 5px solid var(--blue); pointer-events: none; color: var(--dark); font-weight: bold; line-height: 1.6; }
+  </style>
+</head>
+<body>
+
+<div id="canvas-container">
+  <div class="hint">
+    △畫在上中方：立體彈跳球🏀<br>
+    ○□畫上中下：前進小汽車🚗<br>
+     △ 畫在下方：積雪的高山⛰️<br>
+   PS:試試看！畫大變大、畫小變小
+  </div>
+  <canvas id="mainCanvas"></canvas>
+</div>
+
+<div class="controls">
+  <button id="clear">清空世界 🌪️</button>
+  <div id="status" style="margin-left: 10px;">畫個形狀試試！</div>
+</div>
+
+<script>
+const canvas = document.getElementById('mainCanvas');
+const ctx = canvas.getContext('2d');
+let width, height, groundY;
+let isDrawing = false, points = [], objects = [];
+
+function init() {
+  width = canvas.width = window.innerWidth;
+  height = canvas.height = window.innerHeight * 0.82;
+  groundY = height * 0.88;
+}
+window.addEventListener('resize', init);
+init();
+
+// --- 辨識邏輯 ---
+function getFeatures(pts) {
+  if (pts.length < 5) return null;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  pts.forEach(p => {
+    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+  });
+  const w = maxX - minX, h = maxY - minY;
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+  
+  // 計算圓度
+  let rSum = 0;
+  pts.forEach(p => rSum += Math.hypot(p.x - cx, p.y - cy));
+  const avgR = rSum / pts.length;
+  let vari = 0;
+  pts.forEach(p => vari += Math.abs(Math.hypot(p.x - cx, p.y - cy) - avgR));
+  const roundness = vari / (avgR * pts.length);
+
+  return { cx, cy, w: Math.max(w, 35), h: Math.max(h, 35), roundness };
+}
+
+// --- 魔法物件 ---
+class MagicObject {
+  constructor(f) {
+    this.type = this.classify(f);
+    this.x = f.cx; this.y = f.cy; 
+    this.w = f.w; this.h = f.h;
+    this.opacity = 0; this.rotation = 0;
+    this.vy = 0; 
+    this.vx = (this.type === 'car') ? (2 + Math.random() * 2) : 0;
+    
+    if (this.type === 'mountain') this.y = groundY;
+    if (this.type === 'car') this.y = groundY - 22;
+  }
+
+  classify(f) {
+    // 1. 如果非常圓，固定是車子
+    if (f.roundness < 0.2) return 'car';
+    // 2. 如果畫在畫布下半部，視為高山
+    if (f.cy > groundY - 100) return 'mountain';
+    // 3. 其餘情況（包含三角形、不規則圖形）皆為彈跳球
+    return 'ball';
+  }
+
+  update() {
+    if (this.opacity < 1) this.opacity += 0.05;
+    this.rotation += this.vx * 0.1;
+    
+    if (this.type === 'ball') {
+      this.vy += 0.8; 
+      this.y += this.vy;
+      const radius = this.w / 2;
+      if (this.y + radius > groundY) {
+        this.y = groundY - radius;
+        this.vy *= -0.7; // 彈跳力
+        if(Math.abs(this.vy) < 2) this.vy = 0; 
+      }
+    } else if (this.type === 'car') {
+      this.x += this.vx;
+      if (this.x > width + 100) this.x = -100;
+    }
+  }
+
+  draw() {
+    ctx.save();
+    ctx.globalAlpha = this.opacity;
+    ctx.translate(this.x, this.y);
+
+    if (this.type === 'car') this.drawCar();
+    else if (this.type === 'mountain') this.drawMountain();
+    else if (this.type === 'ball') this.drawBall();
+    
+    ctx.restore();
+  }
+
+  drawCar() {
+    ctx.fillStyle = "#3498db";
+    ctx.beginPath(); 
+    if(ctx.roundRect) ctx.roundRect(-this.w/2, -15, this.w, 25, 8);
+    else ctx.rect(-this.w/2, -15, this.w, 25);
+    ctx.fill();
+    ctx.fillStyle = "#2980b9";
+    ctx.beginPath(); ctx.moveTo(-this.w/3, -15); ctx.quadraticCurveTo(0, -40, this.w/2, -15); ctx.fill();
+    [ -this.w/3, this.w/3 ].forEach(ox => {
+      ctx.save(); ctx.translate(ox, 10); ctx.rotate(this.rotation);
+      ctx.fillStyle = "#333"; ctx.beginPath(); ctx.arc(0, 0, 10, 0, Math.PI*2); ctx.fill();
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-7, 0); ctx.lineTo(7, 0); ctx.stroke();
+      ctx.restore();
+    });
+  }
+
+  drawMountain() {
+    const grd = ctx.createLinearGradient(0, -this.h, 0, 0);
+    grd.addColorStop(0, "#bdc3c7"); grd.addColorStop(1, "#2c3e50");
+    ctx.fillStyle = grd;
+    ctx.beginPath(); ctx.moveTo(0, -this.h); ctx.lineTo(-this.w/2, 0); ctx.lineTo(this.w/2, 0); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.moveTo(0, -this.h); 
+    ctx.lineTo(-this.w/8, -this.h*0.7); ctx.lineTo(this.w/8, -this.h*0.7); ctx.fill();
+  }
+
+  drawBall() {
+    const r = this.w / 2;
+    // 增加球體的立體感：放射漸層
+    const grad = ctx.createRadialGradient(-r/3, -r/3, r/10, 0, 0, r);
+    grad.addColorStop(0, "#ffab91"); 
+    grad.addColorStop(0.8, "#d84315"); 
+    grad.addColorStop(1, "#bf360c"); 
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+    // 加上一道高光弧線
+    ctx.strokeStyle = "rgba(255,255,255,0.4)";
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(0, 0, r*0.7, 0.5, 2.5); ctx.stroke();
+  }
+}
+
+// --- 渲染 ---
+function render() {
+  // 天空與地面
+  const sky = ctx.createLinearGradient(0, 0, 0, groundY);
+  sky.addColorStop(0, "#dff9fb"); sky.addColorStop(1, "#ffffff");
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = "#95afc0"; ctx.fillRect(0, groundY, width, height - groundY);
+
+  objects.forEach(obj => { obj.update(); obj.draw(); });
+
+  if (isDrawing) {
+    ctx.strokeStyle = "#eb4d4b"; ctx.lineWidth = 4; ctx.lineCap = "round";
+    ctx.beginPath(); 
+    points.forEach((p, i) => i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)); 
+    ctx.stroke();
+  }
+  requestAnimationFrame(render);
+}
+
+// --- 事件處理 ---
+const getPos = (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const t = (e.touches && e.touches.length > 0) ? e.touches[0] : e;
+  return { x: t.clientX - rect.left, y: t.clientY - rect.top };
+};
+
+const handleStart = (e) => { isDrawing = true; points = [getPos(e)]; };
+const handleMove = (e) => { if(isDrawing) points.push(getPos(e)); };
+const handleEnd = () => {
+  if(!isDrawing) return;
+  isDrawing = false;
+  const f = getFeatures(points);
+  if (f) {
+    const obj = new MagicObject(f);
+    objects.push(obj);
+    document.getElementById('status').innerText = `✨ 變出了：${obj.type === 'ball' ? '彈跳球 🏀' : (obj.type === 'car' ? '汽車 🚗' : '高山 ⛰️')}`;
+  }
+  points = [];
+};
+
+// 綁定事件
+canvas.addEventListener('mousedown', handleStart);
+window.addEventListener('mousemove', handleMove);
+window.addEventListener('mouseup', handleEnd);
+
+canvas.addEventListener('touchstart', (e) => { e.preventDefault(); handleStart(e); }, {passive: false});
+canvas.addEventListener('touchmove', (e) => { e.preventDefault(); handleMove(e); }, {passive: false});
+canvas.addEventListener('touchend', (e) => { e.preventDefault(); handleEnd(); }, {passive: false});
+
+document.getElementById('clear').onclick = () => {
+  objects = [];
+  document.getElementById('status').innerText = "開始畫畫吧！";
+};
+
+render();
+</script>
+</body>
+</html>
